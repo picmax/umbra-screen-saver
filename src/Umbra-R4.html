@@ -1,0 +1,1426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UMBRA</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+  #bar{
+    position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
+    display:flex;align-items:center;gap:4px;padding:6px 8px;
+    width:min(410px, calc(100vw - 16px));box-sizing:border-box;flex-wrap:nowrap;justify-content:center;
+    background:rgba(2,10,7,0.72);border:1px solid rgba(140,255,205,0.16);
+    border-radius:12px;backdrop-filter:blur(6px);
+    font:12px/1.2 "Segoe UI",system-ui,sans-serif;color:#9fe8c8;
+    opacity:0;transition:opacity .45s ease;pointer-events:none;z-index:10;
+  }
+  #bar.show{opacity:1;pointer-events:auto}
+  #bar button{
+    appearance:none;background:transparent;border:1px solid transparent;border-radius:8px;
+    color:#9fe8c8;min-width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;
+    cursor:pointer;padding:0 5px;font:inherit;flex:0 0 auto;
+  }
+  #bar button:hover{background:rgba(140,255,205,0.10)}
+  #bar button:focus-visible{outline:1px solid rgba(190,255,225,0.8);outline-offset:1px}
+  #bar button svg{width:15px;height:15px;fill:currentColor}
+  #bSpeed{min-width:40px}
+  #sceneBtn{flex:1 1 auto;min-width:0;border:1px solid rgba(140,255,205,0.14);position:relative;overflow:hidden;color:#c9f5e2}
+  #sceneName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #sceneBtn.held{border-color:rgba(220,255,240,0.55);color:#eafff5;background:rgba(140,255,205,0.10)}
+  #prog{position:absolute;left:0;bottom:0;height:2px;background:linear-gradient(90deg,#37e08e,#bfffE2);width:0%}
+  #hint{position:fixed;left:50%;bottom:calc(64px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);color:rgba(160,230,200,0.55);
+    font:11px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;opacity:0;transition:opacity .6s;pointer-events:none;z-index:9;text-align:center;max-width:92vw}
+  #hint.show{opacity:1}
+  @media (max-width:430px){ #hint{display:none} }
+  #status{position:fixed;left:8px;top:8px;color:#ff9d9d;font:12px monospace;white-space:pre-wrap;max-width:90vw;z-index:20;display:none}
+  #bar #sceneBtn{flex:1 1 0%;min-width:0}
+  #bar #bSpeed{flex:0 0 46px;padding:0}
+  @media(max-width:360px){
+    #bar{gap:2px;padding:6px 4px}
+    #bar #sceneBtn{padding:0 1px;font-size:10px}
+    #bar #bSpeed{flex:0 0 34px}
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="UMBRA interactive audiovisual experience"></canvas>
+<div id="bar" role="toolbar" aria-label="UMBRA controls">
+  <button id="bPlay" title="Play / pause (Space)" aria-label="Pause"><svg viewBox="0 0 16 16"><path id="playIcon" d="M3 2h3v12H3zM10 2h3v12h-3z"/></svg></button>
+  <button id="bPrev" title="Previous scene (Left arrow)" aria-label="Previous scene"><svg viewBox="0 0 16 16"><path d="M11 2L4 8l7 6z"/></svg></button>
+  <button id="sceneBtn" title="Current scene — click to hold / release (H)" aria-pressed="false"><span id="sceneName">1 · ECLIPSE</span><span id="prog"></span></button>
+  <button id="bNext" title="Next scene (Right arrow)" aria-label="Next scene"><svg viewBox="0 0 16 16"><path d="M5 2l7 6-7 6z"/></svg></button>
+  <button id="bSpeed" title="Speed (+ / -)" aria-label="Speed 1×">1×</button>
+  <button id="bSound" title="Sound (S) — initially muted" aria-label="Unmute sound"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><g id="sndOn"><path d="M11 5c1.5 1.5 1.5 4.5 0 6M12.5 3.5c2.5 2.5 2.5 6.5 0 9" stroke="currentColor" stroke-width="1.2" fill="none"/></g><g id="sndOff" style="display:none"><path d="M11 6l4 4M15 6l-4 4" stroke="currentColor" stroke-width="1.3" fill="none"/></g></svg></button>
+  <button id="bFull" title="Fullscreen (F)" aria-label="Toggle fullscreen"><svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" stroke="currentColor" stroke-width="1.4" fill="none"/></svg></button>
+</div>
+<div id="hint">click / tap for a ripple · 1–4 scenes · space pause · H hold · S sound · F fullscreen</div>
+<div id="status" role="alert"></div>
+<script>
+(() => {
+'use strict';
+const TAU = Math.PI * 2;
+const canvas = document.getElementById('gl');
+const statusEl = document.getElementById('status');
+function fail(msg){ statusEl.style.display='block'; statusEl.textContent = msg; }
+
+let gl = null;
+try {
+  gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:false, stencil:false, powerPreference:'high-performance'});
+} catch(e) {}
+if (!gl) { fail('UMBRA needs WebGL2. Please open in a current Chrome or Edge.'); return; }
+
+/* ---------------- state ---------------- */
+const SCENES = [
+  {name:'ECLIPSE', dur:22},
+  {name:'DOWNPOUR', dur:17},
+  {name:'TIDAL FIELD', dur:21},
+  {name:'SLIPSTREAM', dur:18}
+];
+const SPEEDS = [0.25,0.5,1,1.5,2];
+const S = {
+  scene:0, simTime:0,
+  clocks:[0,0,0,0],
+  pointerTarget:[0,0], pointer:[0,0], dragging:false, dragDist:0, downX:0, downY:0,
+  dragGain:1,
+  rippleOrigin:[0,0], rippleStart:-100, lastZoom:1, lastFocus:[0,0],
+  speedIdx:2, paused:false, hold:false,
+  transK:1, transFrom:0, transTo:0, transClock:0, queued:-1,
+  lastInteract:0, dwell:0, waveClock:0,
+  running:true, rafId:0, lastTs:0,
+  fpsAccum:0, fpsFrames:0,
+  pixelBudget:2700000, lastResize:0
+};
+
+/* ---------------- shader helpers ---------------- */
+const HEADER = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+const COMMON = `
+const float TAU = 6.283185307179586;
+const float PI = 3.141592653589793;
+float hash01(uint x){
+  x ^= x >> 16u; x *= 0x7feb352du;
+  x ^= x >> 15u; x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return float(x >> 8u) / 16777216.0;
+}
+mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+float n2(vec2 p){
+  vec2 i = floor(p) + 64.0, f = fract(p); // offset keeps int->uint conversion positive
+  f = f*f*(3.0-2.0*f);
+  float a = hash01(uint(int(i.x)) * 1973u + uint(int(i.y)) * 9277u + 26699u);
+  float b = hash01((uint(int(i.x))+1u) * 1973u + uint(int(i.y)) * 9277u + 26699u);
+  float c = hash01(uint(int(i.x)) * 1973u + (uint(int(i.y))+1u) * 9277u + 26699u);
+  float d = hash01((uint(int(i.x))+1u) * 1973u + (uint(int(i.y))+1u) * 9277u + 26699u);
+  return mix(mix(a,b,f.x), mix(c,d,f.x), f.y);
+}
+float fbm(vec2 p){
+  float v = 0.0, a = 0.55;
+  for(int i=0;i<3;i++){ v += a*n2(p); p = p*2.13 + 17.7; a *= 0.5; }
+  return v;
+}
+float surge(vec2 delta, float t) {
+  float k = clamp((t-10.8)/3.65,0.0,1.0);
+  float env = smoothstep(0.0,0.20,k)*(1.0-smoothstep(0.76,1.0,k));
+  float r = length(delta);
+  vec2 d = delta/max(r,0.001);
+  float lobes = d.x*(d.x*d.x-3.0*d.y*d.y);
+  float front = 0.032+0.83*k*k;
+  float dist = (r-front*(1.0+0.065*lobes))/(0.027+0.10*front);
+  return env*exp(-dist*dist);
+}
+`;
+
+function compile(type, src, name){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh) || 'unknown';
+    fail('Shader compile failed [' + name + ']:\n' + log);
+    throw new Error(name + ': ' + log);
+  }
+  return sh;
+}
+function program(vsSrc, fsSrc, name){
+  const vs = compile(gl.VERTEX_SHADER, vsSrc, name + '.vert');
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc, name + '.frag');
+  const pr = gl.createProgram();
+  gl.attachShader(pr, vs); gl.attachShader(pr, fs);
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(pr) || 'unknown';
+    fail('Program link failed [' + name + ']:\n' + log);
+    throw new Error(name + ': ' + log);
+  }
+  gl.deleteShader(vs); gl.deleteShader(fs);
+  const u = {};
+  const n = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
+  for (let i=0;i<n;i++){
+    const info = gl.getActiveUniform(pr, i);
+    u[info.name.replace('[0]','')] = gl.getUniformLocation(pr, info.name);
+  }
+  return {prog:pr, u};
+}
+
+/* ---------------- fullscreen triangle VS ---------------- */
+const fsVS = HEADER + `
+out vec2 vUv;
+void main(){
+  vec2 v = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = v;
+  gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+/* ---------------- background shader ---------------- */
+const bgFS = HEADER + COMMON + `
+uniform float uTime;
+uniform int uScene;
+uniform vec2 uLook;
+uniform float uAspect;
+uniform vec2 uSphereO;
+uniform float uSphereR;
+uniform vec2 uSunPos;
+uniform float uSunR;
+uniform vec2 uTunCenter;
+uniform float uWaveT;
+uniform float uRippleAge;
+uniform vec2 uRippleOrigin;
+uniform float uZoom;
+uniform vec2 uFocus;
+in vec2 vUv;
+out vec4 fragColor;
+
+void main(){
+  vec2 pc = (vUv - 0.5) * vec2(uAspect, 1.0);
+  vec2 p = uFocus + (pc - uFocus) / uZoom; // inverse camera: screen -> world
+  float T = uTime;
+  vec3 col = vec3(0.0);
+  vec2 np = p;
+  float haze = fbm(np * 2.6 + vec2(T*0.010, -T*0.014));
+  float haze2 = fbm(np * 6.5 - vec2(T*0.02, T*0.008));
+
+  if (uScene == 0) {
+    col += vec3(0.004, 0.014, 0.009) * (0.4 + 0.6*haze);
+    col += vec3(0.002, 0.010, 0.006) * haze2 * (1.0 - smoothstep(0.0, 0.55, length(p)));
+    // recover the orbital plane for disk haze; keep sphere circular on screen
+    float tilt = 0.154 + 0.064*sin(T*0.35) + uLook.x*0.085;
+    float flatten = clamp(0.233 + 0.055*cos(T*0.27) + uLook.y*0.10, 0.12, 0.38);
+    vec2 q = rot(-tilt) * (p - uSphereO) / uSphereR;
+    float sphereRadius = length(q);
+    float v = q.y / flatten;
+    vec2 plane = vec2(q.x, v) / max(0.20, 1.0 - 0.092*v);
+    float orbitRadius = length(plane);
+    float d = sphereRadius - 1.0;
+    // living corona: slow angular noise on a rotated direction vector (no atan seam)
+    vec2 dirn = (p - uSphereO) / max(length(p - uSphereO), 0.001);
+    float cn = fbm(rot(0.045*T) * dirn * 3.3 + vec2(T*0.02, -T*0.015));
+    float wob = 0.55 + 0.90*cn;
+    float halo = exp(-3.4 * max(d, 0.0));
+    float rim  = exp(-20.0 * abs(d));
+    float hot  = exp(-160.0 * abs(d));
+    float plume = cn*cn*cn * exp(-max(d, 0.0)*5.0);
+    col += vec3(0.05, 0.42, 0.24) * halo * 0.55 * wob;
+    col += vec3(0.45, 1.00, 0.72) * rim * (0.70 + 0.45*wob);
+    col += vec3(0.92, 1.00, 0.96) * hot * (0.55 + 0.65*plume);
+    col += vec3(0.30, 0.85, 0.55) * plume * 0.35;
+    // black interior masks sky + corona before the near-side ribbon is added
+    float innerMask = 1.0 - smoothstep(-0.02, 0.0, d);
+    col *= mix(1.0, 0.02, innerMask);
+    // thin inner band + fainter wider outer ribbon, broken into slow arcs
+    float x1 = (orbitRadius - 1.40) * 3.5;
+    float band1 = exp(-x1*x1);
+    float x2 = (orbitRadius - 1.95) * 1.6;
+    float band2 = exp(-x2*x2) * 0.45;
+    float thp = atan(plane.y, plane.x);
+    float arcs = 0.55 + 0.45*sin(thp*3.0 + T*0.21) * sin(thp*2.0 - T*0.13);
+    float occl = smoothstep(0.0, 0.06, v) * (1.0 - smoothstep(0.96, 1.04, sphereRadius));
+    col += vec3(0.05, 0.30, 0.17) * (band1 + band2) * arcs * (1.0 - occl) * 0.8;
+    // one restrained tangent glint aligned to the current tilt
+    vec2 gdir = vec2(cos(tilt), sin(tilt));
+    vec2 gp = uSphereO + gdir * uSphereR * 1.02;
+    vec2 g = p - gp;
+    col += vec3(0.85, 1.0, 0.92) * exp(-dot(g,g)*9000.0) * (0.5 + 0.3*sin(T*2.1));
+  } else if (uScene == 1) {
+    float stretch = fbm(vec2(np.x*3.2, np.y*0.55 + T*0.03));
+    float veil = smoothstep(0.32,0.82,stretch) * smoothstep(0.20,0.86,haze);
+    col += vec3(0.0015,0.028,0.012) * (0.20+0.80*stretch);
+    col += vec3(0.002,0.066,0.018) * veil;
+    col *= 1.0 - 0.35*dot(vUv-0.5, vUv-0.5);
+  } else if (uScene == 2) {
+    float skyG = 1.0 - smoothstep(0.05, 0.42, vUv.y);
+    col += vec3(0.001, 0.006, 0.008) * (0.5 + 0.5*haze) * skyG;
+    col += vec3(0.001, 0.006, 0.007) * haze2;
+    // faint rain streaks in the upper sky, away from the sun face
+    float streak = n2(vec2(np.x*90.0, np.y*3.0 + T*0.9));
+    streak = pow(streak, 6.0) * smoothstep(0.55, 0.85, vUv.y);
+    float sunAway = smoothstep(uSunR*1.1, uSunR*2.4, length(p - uSunPos));
+    col += vec3(0.05, 0.22, 0.16) * streak * 0.16 * sunAway;
+    float skyline = 0.091;
+    float dy = p.y - skyline;
+    float dx = p.x - uSunPos.x;
+    vec2 sd = p - uSunPos;
+    float sl = length(sd);
+    float disc = 1.0 - smoothstep(0.965*uSunR,uSunR,sl);
+    float air = smoothstep(-0.035,0.025,dy);
+    float stripes = 0.72 + 0.28*sin(48.0*sd.y/max(0.001,uSunR) + 0.45*T);
+    float band = mix(1.0,stripes,smoothstep(-0.014,0.03,-sd.y));
+    vec3 sun = mix(vec3(0.048,0.51,0.49),vec3(0.78,1.0,0.91),
+                   smoothstep(0.009,0.084,dy));
+    col += sun * disc * band * 0.89 * smoothstep(-0.015,0.016,dy);
+    col += vec3(0.025,0.264,0.192)*exp(-max(sl-uSunR,0.0)*9.0)*air;
+    float bank = (0.55+0.70*haze2)*exp(-abs(dy)*27.0);
+    col += vec3(0.017,0.178,0.153)*bank;
+    col += vec3(0.046,0.21,0.175)*exp(-abs(dy)*175.0)*(0.4+0.6*exp(-abs(dx)*3.0));
+    float water = (1.0-air)*exp(min(dy,0.0)*5.0);
+    col += vec3(0.012,0.082,0.066)*water*exp(-abs(dx)*6.0)*(0.45+haze);
+  } else {
+    // slipstream vanishing point light
+    vec2 dc = p - uTunCenter;
+    float dl = length(dc);
+    vec2 dn = dc/max(dl,0.025);
+    float twist = fbm(rot(0.21*T-4.4*dl)*dn*2.8+vec2(dl*6.0-T*0.25,0.0));
+    float wave = surge(dc,uWaveT);
+    float spark = smoothstep(10.15,10.95,uWaveT)*(1.0-smoothstep(10.95,11.95,uWaveT));
+    col += vec3(0.020,0.12,0.058)*exp(-dl*3.4)*(0.32+twist);
+    col += vec3(0.036,0.46,0.24)*exp(-dl*15.0)*(0.55+twist)*(1.0+1.5*spark);
+    col += vec3(0.028,0.14,0.098)*wave*(0.12+twist*twist);
+    col += vec3(0.7,1.0,0.90)*exp(-dl*dl*13500.0);
+    col += vec3(0.26,0.70,0.49)*exp(-abs(dc.y)*240.0-abs(dc.x)*9.0)*(0.36+spark);
+    col *= 1.0 - 0.30*dot(vUv-0.5, vUv-0.5);
+  }
+
+  // ripple glow (world-space origin, inverse-camera aligned)
+  float age = max(0.0, uRippleAge);
+  vec2 rd = p - uRippleOrigin;
+  float rr2 = length(rd);
+  float rw = exp(-490.0*(rr2 - 0.47*age)*(rr2 - 0.47*age)) * exp(-1.15*age) * smoothstep(0.0, 0.08, age);
+  col += vec3(0.10, 0.35, 0.26) * rw * 0.5;
+
+  fragColor = vec4(max(col, vec3(0.0)), 1.0);
+}`;
+
+/* ---------------- glyph instanced shader ---------------- */
+const glyphVS = HEADER + COMMON + `
+uniform float uTime;
+uniform int uKind;
+uniform vec2 uLook;
+uniform float uAspect;
+uniform float uFit;
+uniform vec2 uSphereO;
+uniform float uSphereR;
+uniform float uEclipseRain;
+uniform vec2 uRippleOrigin;
+uniform float uRippleAge;
+uniform float uZoom;
+uniform vec2 uFocus;
+uniform float uSkyRain;
+uniform vec2 uSunPos;
+uniform float uSunR;
+uniform float uOceanCols;
+uniform float uOceanRows;
+uniform float uMipBias;
+uniform vec2 uTunCenter;
+uniform float uWaveT;
+
+out vec2 vCorner;
+flat out float vTile;
+flat out vec3 vColor;
+flat out float vType;
+flat out float vBias;
+
+float heightAt(vec2 xz, float T){
+  float x = xz.x, v = xz.y;
+  return 0.28*sin(1.07*x + 0.47*v + 0.68*T)
+       + 0.21*sin(1.42*v - 0.43*x - 0.87*T)
+       + 0.14*sin(1.51*x - 1.16*v + 0.71*T)
+       + 0.064*sin(2.76*v + 0.77*x + 0.63*T)
+       + 0.044*sin(3.2*x - 2.85*v - 0.47*T);
+}
+
+void main(){
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  vCorner = corner;
+  float T = uTime;
+  float id = float(gl_InstanceID);
+  vec2 p = vec2(0.0);
+  vec2 gsize = vec2(0.01);
+  float angle = 0.0;
+  vec3 col = vec3(0.0);
+  float bright = 0.0;
+  float tile = 0.0;
+  float type = 0.0;
+  bool visible = false;
+  float seaCrest = 0.0;
+  uint iid = uint(int(id));
+
+  if (uKind == 0) {
+    // ---- shared digital rain ----
+    float colI = floor(id / 66.0);
+    float row = mod(id, 66.0);
+    uint cid = uint(int(colI));
+    float sX   = hash01(cid*3u + 11u);
+    float sZ   = hash01(cid*7u + 23u);
+    float sPh  = hash01(cid*5u + 47u);
+    float sSpd = hash01(cid*11u + 71u);
+    float sPer = hash01(cid*13u + 97u);
+    float sLum = hash01(cid*17u + 131u);
+
+    float z = fract(sZ - 0.012*T);
+    float depth = pow(z, 3.8);
+    float gh = max(0.010, 0.0064 + 0.040*depth);
+    float pitch = max(0.017, gh);
+    float par = uLook.x * 0.055 * (0.2 + 0.8*depth);
+    float parY = uLook.y * 0.030 * (0.2 + 0.8*depth);
+    p.x = (sX - 0.5) * (uAspect + 0.38) + par + 0.010*sin(T*0.13 + sPh*TAU);
+    p.y = (row - 32.5) * pitch + parY + 0.008*sin(T*0.11 + sPh*TAU);
+
+    float period = 40.0 + 50.0*sPer;
+    float tail = min(10.0 + 20.0*sSpd, period*0.45);
+    float speed = 5.0 + 7.0*sSpd;
+    float head = mod(sPh*period - T*speed, period);
+    float dd = mod(row - head, period);
+    // Downpour-only body presence (both rain flags off)
+    bool downpour = (uEclipseRain < 0.5) && (uSkyRain < 0.5);
+    float tExp = downpour ? 1.32 : 1.5;
+    float trailW = downpour ? 1.05 : 0.85;
+    float depthFloor = downpour ? 0.38 : 0.30;
+    float trail = pow(max(0.0, 1.0 - dd/tail), tExp);
+    float lead = 1.0 - smoothstep(0.45, 1.9, dd);
+    float incoming = smoothstep(period - 0.6, period, dd);
+
+    float lum = 0.38 + 0.62*sLum;
+    lum *= mix(0.22, 1.0, smoothstep(0.10, 0.30, sLum)); // quiet corridors
+    float brightR = (trail*trailW + lead*1.55 + incoming*0.40) * lum * (depthFloor + (1.0-depthFloor)*depth);
+    brightR *= smoothstep(0.0, 0.05, z) * (1.0 - smoothstep(0.95, 1.0, z));
+
+    float baseTile = floor(hash01(iid*19u + 3u) * 128.0);
+    tile = baseTile;
+    // mutate away from the head on both sides so identity survives the handoff
+    if (dd > 2.5 && dd < period - 1.5 && hash01(iid*37u + 5u) < 0.65) {
+      float mRate = 0.4 + 0.9*hash01(iid*23u + 5u);
+      float mSlot = floor(T*mRate + hash01(iid*29u + 7u));
+      tile = floor(hash01(iid*31u + uint(int(mSlot))*101u) * 128.0);
+    }
+
+    vec3 jade = vec3(0.015, 0.20, 0.11);
+    vec3 green = vec3(0.10, 0.85, 0.40);
+    vec3 mint = vec3(0.72, 1.00, 0.86);
+    col = mix(jade, green, clamp(trail*1.5, 0.0, 1.0));
+    col = mix(col, mint, lead*0.9);
+
+    gsize = vec2(gh*0.82, gh);
+    angle = 0.0;
+    bright = brightR;
+    if (downpour) {
+      float middle = 4.0*z*(1.0-z);
+      bright *= 1.08 + 0.58*middle + 0.06*lead;
+      col = mix(col, vec3(0.08,0.96,0.44), 0.18*middle*trail*(1.0-lead));
+      gsize *= 1.0 + 0.09*middle;
+      col *= vec3(0.82,1.0,0.78);
+    }
+    visible = bright > 0.015;
+
+    if (uEclipseRain > 0.5 && visible) {
+      vec2 delta = p - uSphereO;
+      float r = max(length(delta), 0.02);
+      p.x += 0.055*uFit*exp(-3.0*r*r)*delta.x/r;
+      bright *= smoothstep(1.01, 1.38, length(p - uSphereO)/uSphereR);
+    }
+    if (uSkyRain > 0.5 && visible) {
+      if (p.y < 0.13) visible = false;
+      else bright *= 0.30 * smoothstep(uSunR*1.2, uSunR*2.6, length(p - uSunPos));
+    }
+    vBias = uMipBias * clamp(gh / 0.046, 0.0, 1.0);
+  } else if (uKind == 1) {
+    // ---- eclipse accretion disk ----
+    float PER_BAND = 190.0;
+    float band = floor(id / PER_BAND);
+    float idx = mod(id, PER_BAND);
+    uint bid = uint(int(band));
+    float bSeed = hash01(bid*37u + 13u);
+    float radius = 1.09 + 1.65*pow(bSeed, 1.6);
+    float phase = TAU*hash01(bid*41u + 29u);
+    float theta = TAU*idx/PER_BAND + phase + T*0.34/pow(radius, 1.5);
+    float tilt = 0.154 + 0.064*sin(T*0.35) + uLook.x*0.085;
+    float flatten = clamp(0.233 + 0.055*cos(T*0.27) + uLook.y*0.10, 0.12, 0.38);
+    float factor = 1.0/(1.0 + 0.092*radius*sin(theta));
+    vec2 orbit = radius*factor*vec2(cos(theta), flatten*sin(theta));
+    p = uSphereO + rot(tilt)*(orbit*uSphereR);
+
+    if (sin(theta) > 0.0 && length(orbit) < 1.0) {
+      visible = false;
+    } else {
+      visible = true;
+      float tSeed = hash01(iid*43u + 17u);
+      if (tSeed < 0.58) { type = 0.0; tile = floor(hash01(iid*47u+2u)*128.0); }
+      else if (tSeed < 0.84) { type = 3.0; }
+      else { type = 1.0; }
+      float gh2 = (0.009 + 0.006*hash01(iid*53u+9u)) * uFit * (0.72 + 0.55*factor);
+      if (type < 0.5) gsize = vec2(gh2*0.8, gh2);
+      else if (type < 1.5) gsize = vec2(0.45*gh2);
+      else gsize = vec2(2.8*gh2, 0.28*gh2);
+      angle = atan(flatten*cos(theta), -sin(theta)) + tilt;
+      float inner = mix(1.30, 0.45, smoothstep(1.09, 2.74, radius));
+      float arc = 0.50 + 0.50*sin(theta*3.0 + bSeed*TAU + T*0.23);
+      // smooth angular envelope shared by neighbouring bands, small per-band deviation
+      float env = 0.55 + 0.45*sin(theta*2.0 + bSeed*TAU + 0.7*sin(band*1.7) + T*0.11);
+      float flick = 0.72 + 0.28*sin(T*(0.7 + 1.6*hash01(iid*61u+3u)) + hash01(iid*59u+5u)*TAU);
+      bright = inner * (0.35 + 0.65*arc) * env * flick * (0.45 + 0.55*hash01(iid*67u+7u));
+      bright *= 1.0 - 0.45*pow(abs(cos(theta)),8.0);
+      col = mix(vec3(0.10, 0.72, 0.40), vec3(0.60, 1.00, 0.80), (1.0 - smoothstep(1.09, 2.3, radius))*0.85);
+    }
+    vBias = uMipBias;
+  } else if (uKind == 2) {
+    // ---- rim sparks + tangent glint ----
+    float tilt = 0.154 + 0.064*sin(T*0.35) + uLook.x*0.085;
+    float flatten = clamp(0.233 + 0.055*cos(T*0.27) + uLook.y*0.10, 0.12, 0.38);
+    if (id < 1900.0) {
+      // Round 1 style radial sparks around the whole circumference
+      float s1 = hash01(iid*3u + 211u);
+      float s2 = hash01(iid*7u + 223u);
+      float s3 = hash01(iid*11u + 227u);
+      float a = TAU*s1 + T*mix(0.05,0.22,s2)*(s3 > 0.5 ? 1.0 : -1.0);
+      float rr = 1.005 + 0.10*s2*s2;
+      p = uSphereO + uSphereR*rr*vec2(cos(a), sin(a));
+      float tw = 0.5 + 0.5*sin(T*mix(1.5,5.0,s3) + 40.0*s1);
+      float sz = mix(0.0022,0.005,s2)*uFit*(0.7 + 0.6*tw);
+      gsize = vec2(sz);
+      type = 1.0;
+      // broad clusters so dark stretches remain
+      float cl = 0.5 + 0.5*sin(a*3.0 + T*0.07) * sin(a*5.0 - T*0.05);
+      bright = (0.10 + 0.90*s2*s2) * (0.35 + 0.65*tw) * (0.30 + 0.70*cl);
+      col = mix(vec3(0.10, 0.75, 0.42), vec3(0.80, 1.00, 0.92), s1*s1);
+      visible = true;
+    } else {
+      // up to 100 particles support one restrained tangent glint
+      float gs = hash01(iid*67u+5u);
+      float th = (gs - 0.5) * 0.22;
+      float rr = 1.01 + 0.05*hash01(iid*71u+9u);
+      vec2 orbit = rr*vec2(cos(th), flatten*sin(th));
+      p = uSphereO + rot(tilt)*(orbit*uSphereR);
+      type = 1.0;
+      float sz = (0.004 + 0.004*gs) * uFit;
+      gsize = vec2(sz);
+      bright = (0.30 + 0.50*hash01(iid*73u+11u)) * (0.6 + 0.4*sin(T*1.7 + gs*TAU));
+      col = vec3(0.85, 1.0, 0.93);
+      visible = true;
+    }
+    vBias = uMipBias;
+  } else if (uKind == 3) {
+    // ---- tidal ocean glyphs ----
+    float colI = floor(id / uOceanRows);
+    float row = mod(id, uOceanRows);
+    uint cid = uint(int(colI));
+    float x = (colI - (uOceanCols - 1.0)*0.5) * 0.054;
+    float z = 0.98 + (row + 1.0) * (8.34 / uOceanRows);
+    float v = z + T*0.47;
+    float h = heightAt(vec2(x, v), T);
+    float lens = 0.94 / z;
+    p.x = (x + 0.16*sin(T*0.46 + z*0.3) + uLook.x*0.25) * lens;
+    p.y = 0.111 + (h*0.50 - 0.72 + uLook.y*0.16) * lens;
+    float slope = (heightAt(vec2(x + 0.06, v), T) - h) / 0.06;
+    angle = atan(0.36*slope) * 0.35;
+    gsize = vec2(0.040,0.041)*lens;
+
+    float fade = smoothstep(0.0, 0.30, lens);
+    float crest = smoothstep(-0.14, 0.44, h);
+    seaCrest = crest;
+    float lum = 0.5 + 0.5*hash01(cid*1973u + uint(int(row))*9277u);
+    tile = floor(hash01(cid*9277u + uint(int(row))*1973u + 5u) * 128.0);
+    float nearWater = smoothstep(0.10,0.86,lens);
+    float facet = hash01(iid*319u+83u);
+    float roll = 0.5+0.5*sin(4.2*v + 2.1*x - 1.3*T + 2.0*facet);
+    float side = 1.0-smoothstep(0.08,0.85,abs(slope));
+    float width = mix(0.042,0.235,nearWater);
+    float offset = (0.016+0.065*nearWater)*sin(1.8*v + 0.7*T);
+    float rx = (p.x-uSunPos.x-offset)/width;
+    float path = exp(-1.42*rx*rx);
+    float broken = smoothstep(0.19,0.80,0.44*facet+0.33*roll+0.23*side);
+    float silver = path*(0.12+1.45*broken*broken)*(0.57+0.43*crest);
+    vec3 sea = mix(vec3(0.014,0.26,0.24),vec3(0.05,0.96,0.69),crest);
+    sea = mix(sea,vec3(0.54,1.0,0.91),crest*crest*(0.20+0.53*side*roll));
+    float body = (0.125+0.94*crest)*lum*(0.72+0.46*roll);
+    vec3 radiance = sea*body + vec3(0.49,1.0,0.86)*silver;
+    col = radiance;
+    bright = fade;
+    if (facet>0.96) {
+      type = 3.0;
+      gsize = vec2(0.060*lens,0.0055*lens);
+      bright *= 0.18+1.4*roll*roll;
+    }
+
+    visible = bright > 0.012;
+    vBias = uMipBias;
+  } else if (uKind == 4) {
+    // ---- slipstream tunnel ----
+    float colI = floor(id / 100.0);
+    float row = mod(id, 100.0);
+    uint cid = uint(int(colI));
+    float cSeed = hash01(cid*3u + 7u);
+    float colPhase = 100.0*hash01(cid*5u + 19u);
+    float z = mod(row + colPhase - T*5.7, 100.0) + 0.12;
+    float r = (1.56 + 1.5*cSeed)/(1.7 + z);
+    float theta = TAU*colI/158.0 + 0.38*sin(z*0.095 - T*0.36) + 0.16*T;
+    vec2 center = uTunCenter;
+    vec2 bend = vec2(0.044*sin(z*0.17 + T*0.22), 0.042*cos(z*0.12 - T*0.29));
+    p = center + vec2(cos(theta), sin(theta))*r + bend*smoothstep(0.028, 0.14, r);
+    angle = theta - PI*0.5;
+    gsize = vec2(0.050, 0.063)*r;
+
+    float farF = smoothstep(0.025, 0.10, r);
+    float nearF = smoothstep(0.12, 1.4, z);
+    float fade = farF * nearF;
+
+    // pulses overtake the glyphs: separate light velocity per column
+    float headSpeed = mix(8.1, 11.4, hash01(cid*79u+13u));
+    float headZ = mod(hash01(cid*7u+23u)*100.0 - T*headSpeed, 100.0);
+    float dz = abs((z - 0.12) - headZ);
+    dz = min(dz, 100.0 - dz);
+    float headGlow = exp(-dz*dz*0.010);
+
+    float wave = surge(p-center,uWaveT);
+
+    float isStreak = step(0.80, hash01(cid*11u+29u));
+    if (isStreak > 0.5) {
+      type = 2.0;
+      float len = (0.35 + 0.65*hash01(cid*13u+31u)) * (0.6 + 0.8*headGlow);
+      gsize = vec2(0.010*r, min(0.063*r*(2.0 + 6.0*len), 0.65*r));
+      bright = (0.25 + 0.75*headGlow) * fade * (0.4 + 0.6*hash01(cid*17u+37u));
+      col = mix(vec3(0.25, 0.95, 0.55), vec3(0.75, 1.0, 0.85), headGlow);
+    } else {
+      type = 0.0;
+      // per-instance mutation phase so a whole spoke never flips at once
+      float mRate = 0.6 + 1.2*hash01(iid*23u+3u);
+      float mSlot = floor(T*mRate + hash01(iid*29u+5u));
+      tile = floor(hash01(iid*41u + uint(int(mSlot))*97u) * 128.0);
+      bright = (0.32 + 0.88*headGlow) * fade * (0.45 + 0.55*hash01(iid*43u+41u));
+      col = mix(vec3(0.12, 0.70, 0.38), vec3(0.72, 1.0, 0.80), headGlow*0.8 + 0.2*hash01(iid*47u+43u));
+      col = mix(col, vec3(0.20, 1.0, 0.32), 0.23); // hint of lime
+    }
+    bright *= (isStreak>0.5 ? 0.94 : 1.32) * (1.0 + 1.48*wave);
+    col = mix(col, vec3(0.63, 1.0, 0.88), 0.72*wave);
+    gsize *= 1.0 + 0.19*wave;
+    visible = bright > 0.012;
+    vBias = uMipBias;
+  } else {
+    // ---- kind 5: ambient dust points ----
+    float s1 = hash01(iid*3u + 211u);
+    float s2 = hash01(iid*7u + 223u);
+    float s3 = hash01(iid*11u + 227u);
+    float s4 = hash01(iid*13u + 229u);
+    p.x = (s1 - 0.5)*(uAspect + 0.2) + 0.03*sin(T*0.05 + s2*TAU);
+    p.y = fract(s3 - T*0.004*(0.3 + s4)) - 0.5;
+    type = 1.0;
+    float sz = (0.0018 + 0.0030*s2) * uFit;
+    gsize = vec2(sz, sz);
+    bright = (0.04 + 0.10*s4) * (0.5 + 0.5*sin(T*(0.3+s3) + s1*TAU));
+    col = vec3(0.25, 0.75, 0.45);
+    visible = bright > 0.01;
+    vBias = 0.0;
+  }
+
+  // ripple wave through all visible glyphs (world-space origin)
+  if (visible) {
+    vec2 delta = p - uRippleOrigin;
+    float r = length(delta);
+    float age = max(0.0, uRippleAge);
+    float d = r - 0.47*age;
+    float w = exp(-490.0*d*d) * exp(-1.15*age) * smoothstep(0.0, 0.08, age);
+    p += delta / max(r, 0.02) * 0.027 * w;
+    bright *= 1.0 + 3.0*w;
+    col = mix(col, vec3(0.62, 1.0, 0.90), clamp(w*0.8, 0.0, 1.0));
+    // the sea answers the viewer: a few lit crests catch silver as the ring passes
+    if (uKind == 3 && seaCrest > 0.0) {
+      float pick = step(0.76, hash01(iid*89u+61u));
+      float catchW = w * pick * smoothstep(0.45, 0.85, seaCrest);
+      col = mix(col, vec3(0.88, 1.0, 0.97), clamp(catchW*1.35, 0.0, 1.0));
+      bright *= 1.0 + 2.2*catchW;
+    }
+  }
+
+  // transition zoom around focus (forward camera)
+  p = uFocus + (p - uFocus) * uZoom;
+
+  vTile = tile;
+  vColor = col * bright;
+  vType = type;
+
+  if (!visible) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // outside clip space
+  } else {
+    vec2 local = rot(angle) * ((corner - 0.5) * gsize) * uZoom;
+    gl_Position = vec4((p + local) * vec2(2.0/uAspect, 2.0), 0.0, 1.0);
+  }
+}`;
+
+const glyphFS = HEADER + `
+uniform sampler2D uAtlas;
+in vec2 vCorner;
+flat in float vTile;
+flat in vec3 vColor;
+flat in float vType;
+flat in float vBias;
+out vec4 fragColor;
+
+void main(){
+  // tile UV + derivatives computed before the branch so textureGrad is uniform
+  float t = floor(vTile + 0.5);
+  float tc = mod(t, 16.0);
+  float tr = floor(t / 16.0);
+  vec2 luv = vec2(0.06 + vCorner.x*0.88, 0.06 + (1.0 - vCorner.y)*0.88);
+  vec2 uv = vec2((tc + luv.x) / 16.0, (tr + luv.y) / 8.0);
+  vec2 atlasDx = dFdx(uv);
+  vec2 atlasDy = dFdy(uv);
+  float mask;
+  if (vType < 0.5) {
+    mask = textureGrad(uAtlas, uv, atlasDx * exp2(vBias), atlasDy * exp2(vBias)).r;
+  } else if (vType < 1.5) {
+    vec2 d = (vCorner - 0.5) * 2.0;
+    float e = dot(d, d);
+    mask = exp(-e*3.5) * (1.0 - smoothstep(0.55, 1.0, sqrt(e)));
+  } else if (vType < 2.5) {
+    float dx = (vCorner.x - 0.5) * 2.0;
+    mask = exp(-dx*dx*7.0) * smoothstep(0.0, 0.18, vCorner.y) * (1.0 - smoothstep(0.82, 1.0, vCorner.y));
+  } else {
+    float dy = (vCorner.y - 0.5) * 2.0;
+    mask = exp(-dy*dy*7.0) * smoothstep(0.0, 0.18, vCorner.x) * (1.0 - smoothstep(0.82, 1.0, vCorner.x));
+  }
+  fragColor = vec4(vColor * mask, 1.0);
+}`;
+
+/* ---------------- downsample + composite ---------------- */
+const downFS = HEADER + `
+uniform sampler2D uSrc;
+uniform vec2 uTexel;
+in vec2 vUv;
+out vec4 fragColor;
+void main(){
+  vec3 c = texture(uSrc, vUv).rgb * 4.0;
+  c += texture(uSrc, vUv + vec2( uTexel.x,  uTexel.y)).rgb;
+  c += texture(uSrc, vUv + vec2(-uTexel.x,  uTexel.y)).rgb;
+  c += texture(uSrc, vUv + vec2( uTexel.x, -uTexel.y)).rgb;
+  c += texture(uSrc, vUv + vec2(-uTexel.x, -uTexel.y)).rgb;
+  fragColor = vec4(c / 8.0, 1.0);
+}`;
+
+const compFS = HEADER + `
+uniform sampler2D uScene;
+uniform sampler2D uB1;
+uniform sampler2D uB2;
+uniform sampler2D uB3;
+uniform sampler2D uB4;
+uniform sampler2D uB5;
+uniform vec2 uRes;
+uniform float uGrainTime;
+uniform vec3 uBloomGain;
+uniform float uFade;
+in vec2 vUv;
+out vec4 fragColor;
+float ghash(vec2 p){
+  uint q = uint(int(p.x)) * 1973u + uint(int(p.y)) * 9277u + 26699u;
+  q ^= q >> 13u; q *= 0x5bd1e995u; q ^= q >> 15u;
+  return float(q & 0xffffffu) / 16777216.0;
+}
+void main(){
+  vec3 base = texture(uScene, vUv).rgb;
+  vec3 b1 = texture(uB1, vUv).rgb;
+  vec3 b2 = texture(uB2, vUv).rgb;
+  vec3 b3 = texture(uB3, vUv).rgb;
+  vec3 b4 = texture(uB4, vUv).rgb;
+  vec3 b5 = texture(uB5, vUv).rgb;
+  vec3 spread = 0.32*b1 + 0.47*b2 + 0.65*b3 + 0.72*b4 + 0.64*b5;
+  vec3 bloom = max(vec3(0.0), spread - vec3(0.009, 0.042, 0.029));
+  vec3 lit = base*(1.36 + 0.25*base) + bloom*uBloomGain;
+  vec2 centered = vUv - 0.5;
+  lit *= 1.0 - 0.59*dot(centered, centered);
+  vec3 result = 1.0 - exp(-lit*vec3(1.31, 1.23, 1.30));
+  float g = (ghash(vUv*uRes + floor(uGrainTime*24.0)) - 0.5) * 0.010;
+  result += vec3(g);
+  result *= uFade;
+  fragColor = vec4(result, 1.0);
+}`;
+
+/* ---------------- build programs ---------------- */
+let bgP, glyphP, downP, compP;
+try {
+  bgP = program(fsVS, bgFS, 'background');
+  glyphP = program(glyphVS, glyphFS, 'glyphs');
+  downP = program(fsVS, downFS, 'downsample');
+  compP = program(fsVS, compFS, 'composite');
+} catch(e) { return; }
+
+/* ---------------- font atlas ---------------- */
+function buildAtlas(){
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 512;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 1024, 512);
+  const katakana = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン';
+  const digits = '01234567890123456789';
+  const latin = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const symbols = ';:<=>?@[]{}+/$#*&';
+  const full = katakana + digits + latin + symbols; // 106 entries, repeat to 128
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < 128; i++) {
+    const col = i % 16, row = Math.floor(i / 16);
+    const cx = col * 64 + 32, cy = row * 64 + 32;
+    const ch = full[i % full.length];
+    const isLatin = /[0-9A-Za-z;:<=>?@[\]{}+\/$#*&]/.test(ch);
+    ctx.fillStyle = '#fff';
+    ctx.font = isLatin
+      ? 'bold 48px Consolas, "Courier New", monospace'
+      : 'bold 48px "Yu Gothic", "MS Gothic", "Hiragino Sans", "Noto Sans CJK JP", sans-serif';
+    ctx.fillText(ch, cx, cy);
+  }
+  return cv;
+}
+
+const atlasTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, buildAtlas());
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 3); // stop neighbour cells bleeding at distance
+
+/* ---------------- render targets ---------------- */
+const emptyVao = gl.createVertexArray();
+let sceneFbo = null, sceneTex = null;
+let levels = [];
+let rtW = 0, rtH = 0;
+
+function makeTarget(w, h){
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (!ok) { fail('Framebuffer incomplete at ' + w + 'x' + h); throw new Error('fbo incomplete'); }
+  return {fbo, tex, w, h};
+}
+function disposeTargets(){
+  if (sceneFbo) { gl.deleteFramebuffer(sceneFbo.fbo); gl.deleteTexture(sceneTex); }
+  for (const l of levels) { gl.deleteFramebuffer(l.fbo); gl.deleteTexture(l.tex); }
+  levels = []; sceneFbo = null; sceneTex = null;
+}
+function buildTargets(w, h){
+  disposeTargets();
+  rtW = w; rtH = h;
+  sceneFbo = makeTarget(w, h); sceneTex = sceneFbo.tex;
+  for (let i = 1; i <= 5; i++) {
+    levels.push(makeTarget(Math.max(1, Math.floor(w / Math.pow(2, i))), Math.max(1, Math.floor(h / Math.pow(2, i)))));
+  }
+}
+
+/* ---------------- sizing ---------------- */
+let cssW = 0, cssH = 0, aspect = 1, fit = 1;
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  cssW = Math.max(1, window.innerWidth);
+  cssH = Math.max(1, window.innerHeight);
+  aspect = cssW / cssH;
+  fit = Math.min(1.0, aspect * 1.30);
+  const scale = Math.min(dpr, 2, Math.sqrt(S.pixelBudget / (cssW * cssH)));
+  const w = Math.max(64, Math.round(cssW * scale));
+  const h = Math.max(64, Math.round(cssH * scale));
+  canvas.width = w; canvas.height = h;
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  buildTargets(w, h);
+  S.lastResize = performance.now();
+}
+window.addEventListener('resize', resize);
+
+/* ---------------- scene parameters (shared JS side) ---------------- */
+function rainCols(){ return Math.round(540 * Math.min(1, Math.max(0.55, aspect / 1.78))); }
+function eclipseRainCols(){ return Math.round(420 * Math.min(1, Math.max(0.55, aspect / 1.78))); }
+function oceanDims(){ return aspect < 1.2 ? [160, 110] : [236, 149]; }
+function sphereO(T, view){
+  return [0.022 * Math.sin(T * 0.24) + view[0] * 0.045,
+          0.037 + 0.014 * Math.cos(T * 0.38) + view[1] * 0.045];
+}
+function sphereR(T){ return fit * (0.221 + 0.009 * Math.sin(T * 0.34)); }
+function sunPos(){ return [-0.09 * fit, 0.135]; }
+function sunR(){ return 0.108 * fit; }
+function tunCenter(T, view){
+  const ls = Math.min(1, aspect * 0.6);
+  let cx = 0.092 * Math.sin(T * 0.36) + view[0] * 0.155 * ls;
+  let cy = 0.067 * Math.cos(T * 0.30) + view[1] * 0.155 * ls;
+  // keep the focal point in view on phones
+  cx = Math.min(0.32 * aspect, Math.max(-0.32 * aspect, cx));
+  cy = Math.min(0.32, Math.max(-0.32, cy));
+  return [cx, cy];
+}
+
+/* ---------------- one camera per frame ---------------- */
+function computeCamera(T){
+  const view = [S.pointer[0] * S.dragGain, S.pointer[1] * S.dragGain];
+  return { view, O: sphereO(T, view), R: sphereR(T), sp: sunPos(), tc: tunCenter(T, view) };
+}
+function sceneFocusOf(sceneIdx, cam){
+  if (sceneIdx === 0) return cam.O;
+  if (sceneIdx === 2) return cam.sp;
+  if (sceneIdx === 3) return cam.tc;
+  return [0, 0];
+}
+
+/* ---------------- drawing ---------------- */
+function drawKind(kind, count){
+  if (count <= 0) return;
+  gl.uniform1i(glyphP.u.uKind, kind);
+  gl.bindVertexArray(emptyVao);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+}
+
+function renderScene(sceneIdx, T, dip, zoom, cam, foc){
+  const u = bgP.u;
+  gl.useProgram(bgP.prog);
+  gl.uniform1f(u.uTime, T);
+  gl.uniform1i(u.uScene, sceneIdx);
+  gl.uniform2f(u.uLook, cam.view[0], cam.view[1]);
+  gl.uniform1f(u.uAspect, aspect);
+  gl.uniform2f(u.uSphereO, cam.O[0], cam.O[1]);
+  gl.uniform1f(u.uSphereR, cam.R);
+  gl.uniform2f(u.uSunPos, cam.sp[0], cam.sp[1]);
+  gl.uniform1f(u.uSunR, sunR());
+  gl.uniform2f(u.uTunCenter, cam.tc[0], cam.tc[1]);
+  gl.uniform1f(u.uWaveT, S.waveClock);
+  gl.uniform1f(u.uZoom, zoom);
+  gl.uniform2f(u.uFocus, foc[0], foc[1]);
+  gl.uniform1f(u.uRippleAge, Math.max(0, S.simTime - S.rippleStart));
+  gl.uniform2f(u.uRippleOrigin, S.rippleOrigin[0], S.rippleOrigin[1]);
+  gl.bindVertexArray(emptyVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const g = glyphP.u;
+  gl.useProgram(glyphP.prog);
+  gl.uniform1f(g.uTime, T);
+  gl.uniform2f(g.uLook, cam.view[0], cam.view[1]);
+  gl.uniform1f(g.uAspect, aspect);
+  gl.uniform1f(g.uFit, fit);
+  gl.uniform2f(g.uSphereO, cam.O[0], cam.O[1]);
+  gl.uniform1f(g.uSphereR, cam.R);
+  gl.uniform2f(g.uSunPos, cam.sp[0], cam.sp[1]);
+  gl.uniform1f(g.uSunR, sunR());
+  gl.uniform2f(g.uTunCenter, cam.tc[0], cam.tc[1]);
+  gl.uniform1f(g.uWaveT, S.waveClock);
+  gl.uniform1f(g.uRippleAge, Math.max(0, S.simTime - S.rippleStart));
+  gl.uniform2f(g.uRippleOrigin, S.rippleOrigin[0], S.rippleOrigin[1]);
+  gl.uniform1f(g.uZoom, zoom);
+  gl.uniform2f(g.uFocus, foc[0], foc[1]);
+  gl.uniform1f(g.uMipBias, sceneIdx === 1 ? -0.25 : 0.0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+  gl.uniform1i(g.uAtlas, 0);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+
+  if (sceneIdx === 0) {
+    gl.uniform1f(g.uEclipseRain, 1);
+    gl.uniform1f(g.uSkyRain, 0);
+    gl.uniform1f(g.uOceanCols, 236);
+    gl.uniform1f(g.uOceanRows, 149);
+    drawKind(0, eclipseRainCols() * 66);
+    drawKind(1, 44 * 190);
+    drawKind(2, 2000);
+    drawKind(5, 260);
+  } else if (sceneIdx === 1) {
+    gl.uniform1f(g.uEclipseRain, 0);
+    gl.uniform1f(g.uSkyRain, 0);
+    gl.uniform1f(g.uOceanCols, 236);
+    gl.uniform1f(g.uOceanRows, 149);
+    drawKind(0, rainCols() * 66);
+    drawKind(5, 300);
+  } else if (sceneIdx === 2) {
+    gl.uniform1f(g.uEclipseRain, 0);
+    gl.uniform1f(g.uSkyRain, 1);
+    const [oc, or_] = oceanDims();
+    gl.uniform1f(g.uOceanCols, oc);
+    gl.uniform1f(g.uOceanRows, or_);
+    drawKind(3, oc * or_);
+    drawKind(0, Math.round(rainCols() * 0.45) * 66);
+    drawKind(5, 200);
+  } else {
+    gl.uniform1f(g.uEclipseRain, 0);
+    gl.uniform1f(g.uSkyRain, 0);
+    gl.uniform1f(g.uOceanCols, 236);
+    gl.uniform1f(g.uOceanRows, 149);
+    drawKind(4, 158 * 100);
+    drawKind(5, 220);
+  }
+  gl.disable(gl.BLEND);
+}
+
+function postProcess(dip){
+  // bloom pyramid
+  let source = sceneFbo;
+  gl.useProgram(downP.prog);
+  gl.uniform1i(downP.u.uSrc, 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindVertexArray(emptyVao);
+  for (const dest of levels) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dest.fbo);
+    gl.viewport(0, 0, dest.w, dest.h);
+    gl.bindTexture(gl.TEXTURE_2D, source.tex);
+    gl.uniform2f(downP.u.uTexel, 0.82/source.w, 0.82/source.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    source = dest;
+  }
+  // composite to screen
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(compP.prog);
+  const gain = compP.u.uBloomGain;
+  if (S.scene === 0) gl.uniform3f(gain,0.29,0.36,0.39);
+  else if (S.scene === 1) gl.uniform3f(gain,0.32,0.70,0.44);
+  else if (S.scene === 2) gl.uniform3f(gain,0.30,0.56,0.48);
+  else gl.uniform3f(gain,0.36,0.60,0.41);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, levels[0].tex);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, levels[1].tex);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, levels[2].tex);
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, levels[3].tex);
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, levels[4].tex);
+  gl.uniform1i(compP.u.uScene, 0);
+  gl.uniform1i(compP.u.uB1, 1);
+  gl.uniform1i(compP.u.uB2, 2);
+  gl.uniform1i(compP.u.uB3, 3);
+  gl.uniform1i(compP.u.uB4, 4);
+  gl.uniform1i(compP.u.uB5, 5);
+  gl.uniform2f(compP.u.uRes, canvas.width, canvas.height);
+  gl.uniform1f(compP.u.uGrainTime, S.simTime);
+  gl.uniform1f(compP.u.uFade, 1.0 - dip);
+  gl.bindVertexArray(emptyVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ---------------- main loop ---------------- */
+function frame(ts){
+  if (!S.running) return;
+  S.rafId = requestAnimationFrame(frame);
+  const now = ts / 1000;
+  let dt = S.lastTs ? now - S.lastTs : 0.016;
+  S.lastTs = now;
+  const rawDt = dt;
+  dt = Math.min(dt, 0.075);
+
+  // fps measurement (skip right after resize / tab resume)
+  if (performance.now() - S.lastResize > 2500 && rawDt < 0.5) {
+    S.fpsAccum += rawDt; S.fpsFrames++;
+    if (S.fpsAccum >= 2.4) {
+      const fps = S.fpsFrames / S.fpsAccum;
+      S.fpsAccum = 0; S.fpsFrames = 0;
+      if (fps < 45 && S.pixelBudget > 640000) {
+        S.pixelBudget = Math.max(640000, Math.floor(S.pixelBudget * 0.7));
+        resize();
+        S.lastResize = performance.now() + 3000;
+      }
+    }
+  }
+
+  const speed = SPEEDS[S.speedIdx];
+  const sdt = S.paused ? 0 : dt * speed;
+  S.simTime += sdt;
+
+  // pointer smoothing + drag gain (frozen while paused)
+  if (!S.paused) {
+    const pk = 1.0 - Math.exp(-4.3 * dt);
+    S.pointer[0] += (S.pointerTarget[0] - S.pointer[0]) * pk;
+    S.pointer[1] += (S.pointerTarget[1] - S.pointer[1]) * pk;
+    const gainTarget = S.dragging ? 2.2 : 1.0;
+    S.dragGain += (gainTarget - S.dragGain) * (1.0 - Math.exp(-8.0 * dt));
+    if (!S.dragging && performance.now() - S.lastInteract > 2500) {
+      const nk = Math.exp(-0.5 * dt);
+      S.pointerTarget[0] *= nk; S.pointerTarget[1] *= nk;
+    }
+  }
+
+  // transition (real-time clock); queue the latest request during a dip
+  if (S.transK < 1) {
+    S.transClock += dt;
+    const k = Math.min(1, S.transClock / 1.15);
+    if (k >= 0.5 && S.scene !== S.transTo) {
+      S.scene = S.transTo;
+      if (S.scene === 3) S.waveClock = 0;
+      updateSceneLabel();
+    }
+    S.transK = k;
+    if (k >= 1) {
+      S.transFrom = S.scene;
+      const pending = S.queued;
+      S.queued = -1;
+      if (pending >= 0 && pending !== S.scene) startTransition(pending);
+    }
+  }
+
+  // local clocks: all advance so later visits have different phases
+  for (let i = 0; i < 4; i++) S.clocks[i] += sdt;
+
+  // slipstream signature wave timer (advances during visible scene, incl. hold)
+  if (S.scene === 3 && !S.paused) S.waveClock += sdt;
+
+  // dwell / auto tour
+  if (!S.paused && S.transK >= 1 && !S.hold) {
+    S.dwell += dt * speed;
+    if (S.dwell >= SCENES[S.scene].dur) {
+      S.dwell = 0;
+      startTransition((S.scene + 1) % 4);
+    }
+  }
+
+  // render
+  const k2 = S.transK;
+  const dip = Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, k2))), 3.0);
+  const zoom = 1.0 + 0.085 * dip;
+  const drawScene = (k2 > 0 && k2 < 0.5) ? S.transFrom : S.scene;
+  const T = S.clocks[drawScene];
+  const cam = computeCamera(T);
+  const foc = sceneFocusOf(drawScene, cam);
+  S.lastZoom = zoom; S.lastFocus = foc;
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo.fbo);
+  gl.viewport(0, 0, rtW, rtH);
+  gl.disable(gl.BLEND);
+  renderScene(drawScene, T, dip, zoom, cam, foc);
+  postProcess(dip);
+
+  updateProgress();
+  audioTick();
+}
+
+/* ---------------- scene transitions ---------------- */
+function startTransition(to){
+  to = ((to % 4) + 4) % 4;
+  if (S.transK < 1) { S.queued = to; return; } // queue latest request during a dip
+  if (to === S.scene) return;
+  S.transFrom = S.scene;
+  S.transTo = to;
+  S.transClock = 0;
+  S.transK = 0.0001;
+  S.rippleStart = -100; // clear old ripples at scene changes
+}
+function selectScene(idx){
+  idx = ((idx % 4) + 4) % 4;
+  if (S.paused) {
+    // finish immediately and reveal a fully visible scene
+    const previous = S.scene;
+    S.scene = idx; S.transFrom = idx; S.transTo = idx; S.transK = 1; S.queued = -1;
+    if (idx === 3 && previous !== idx) S.waveClock = 0;
+    S.dwell = 0; S.rippleStart = -100;
+    updateSceneLabel();
+    return;
+  }
+  if (idx === S.scene && S.transK >= 1) { S.dwell = 0; return; }
+  startTransition(idx);
+  S.dwell = 0;
+}
+
+/* ---------------- input ---------------- */
+function ptrNorm(e){
+  return [(e.clientX - cssW / 2) / cssH, 0.5 - e.clientY / cssH];
+}
+canvas.addEventListener('pointerdown', (e) => {
+  S.dragging = true; S.dragDist = 0;
+  S.downX = e.clientX; S.downY = e.clientY;
+  const p = ptrNorm(e);
+  S.pointerTarget[0] = p[0]; S.pointerTarget[1] = p[1];
+  try { canvas.setPointerCapture(e.pointerId); } catch(err) {}
+  showBar();
+});
+canvas.addEventListener('pointermove', (e) => {
+  const p = ptrNorm(e);
+  if (S.dragging) {
+    S.dragDist = Math.max(S.dragDist, Math.hypot(e.clientX - S.downX, e.clientY - S.downY));
+  }
+  S.pointerTarget[0] = p[0]; S.pointerTarget[1] = p[1];
+  S.lastInteract = performance.now();
+  showBar();
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (S.dragging && S.dragDist < 9) {
+    const p = ptrNorm(e);
+    // convert the tapped screen point through the inverse camera once (world-space origin)
+    S.rippleOrigin[0] = S.lastFocus[0] + (p[0] - S.lastFocus[0]) / S.lastZoom;
+    S.rippleOrigin[1] = S.lastFocus[1] + (p[1] - S.lastFocus[1]) / S.lastZoom;
+    S.rippleStart = S.simTime;
+    audioTap(p[0]); // never apply drag gain to tap audio
+  }
+  S.dragging = false;
+});
+canvas.addEventListener('pointercancel', () => { S.dragging = false; });
+canvas.addEventListener('lostpointercapture', () => { S.dragging = false; });
+
+window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  const k = e.key;
+  // let a focused button activate itself without firing a second action
+  const ae = document.activeElement;
+  if (ae && ae.tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) return;
+  let handled = true;
+  if (k >= '1' && k <= '4') selectScene(parseInt(k, 10) - 1);
+  else if (k === 'ArrowRight') selectScene(S.scene + 1);
+  else if (k === 'ArrowLeft') selectScene(S.scene - 1);
+  else if (k === ' ') togglePause();
+  else if (k === 'h' || k === 'H') toggleHold();
+  else if (k === 's' || k === 'S') toggleSound();
+  else if (k === 'f' || k === 'F') toggleFullscreen();
+  else if (k === '+' || k === '=') changeSpeed(1);
+  else if (k === '-' || k === '_') changeSpeed(-1);
+  else handled = false;
+  if (handled) { e.preventDefault(); S.lastInteract = performance.now(); showBar(); }
+});
+
+/* ---------------- UI ---------------- */
+const bar = document.getElementById('bar');
+const hint = document.getElementById('hint');
+const sceneNameEl = document.getElementById('sceneName');
+const progEl = document.getElementById('prog');
+const playIcon = document.getElementById('playIcon');
+let barTimer = 0;
+function barShouldStay(){
+  if (S.paused) return true;
+  if (bar.matches(':hover')) return true;
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && bar.contains(ae)) {
+    try { if (ae.matches(':focus-visible')) return true; } catch(err) {}
+  }
+  return false;
+}
+function showBar(){
+  bar.classList.add('show');
+  hint.classList.add('show');
+  clearTimeout(barTimer);
+  barTimer = setTimeout(() => {
+    if (barShouldStay()) showBar();
+    else { bar.classList.remove('show'); hint.classList.remove('show'); }
+  }, 3000);
+}
+bar.addEventListener('pointerenter', () => { clearTimeout(barTimer); bar.classList.add('show'); });
+bar.addEventListener('pointerleave', () => { showBar(); });
+
+function updateSceneLabel(){
+  sceneNameEl.textContent = (S.scene + 1) + ' · ' + SCENES[S.scene].name;
+  const btn = document.getElementById('sceneBtn');
+  btn.classList.toggle('held', S.hold);
+  btn.setAttribute('aria-pressed', S.hold ? 'true' : 'false');
+}
+function updateProgress(){
+  const frac = S.hold ? 0 : Math.min(1, S.dwell / SCENES[S.scene].dur);
+  progEl.style.width = (frac * 100).toFixed(1) + '%';
+}
+function togglePause(){
+  S.paused = !S.paused;
+  playIcon.setAttribute('d', S.paused ? 'M4 2l9 6-9 6z' : 'M3 2h3v12H3zM10 2h3v12h-3z');
+  document.getElementById('bPlay').setAttribute('aria-label', S.paused ? 'Play' : 'Pause');
+  if (S.paused) { bar.classList.add('show'); clearTimeout(barTimer); }
+  else showBar();
+  syncMaster(0.3);
+}
+function toggleHold(){ S.hold = !S.hold; updateSceneLabel(); showBar(); }
+function changeSpeed(dir){
+  S.speedIdx = (S.speedIdx + dir + SPEEDS.length) % SPEEDS.length;
+  const el = document.getElementById('bSpeed');
+  el.textContent = SPEEDS[S.speedIdx] + '×';
+  el.setAttribute('aria-label', 'Speed ' + SPEEDS[S.speedIdx] + '×');
+  showBar();
+}
+function toggleFullscreen(){
+  try {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen().catch(()=>{});
+  } catch(e) {}
+}
+document.getElementById('bPlay').addEventListener('click', togglePause);
+document.getElementById('bPrev').addEventListener('click', () => selectScene(S.scene - 1));
+document.getElementById('bNext').addEventListener('click', () => selectScene(S.scene + 1));
+document.getElementById('sceneBtn').addEventListener('click', toggleHold);
+document.getElementById('bSpeed').addEventListener('click', () => changeSpeed(1));
+document.getElementById('bSound').addEventListener('click', toggleSound);
+document.getElementById('bFull').addEventListener('click', toggleFullscreen);
+
+/* ---------------- audio ---------------- */
+let AC = null, master = null, echoIn = null, unityGain = null;
+let soundOn = false, audioStarted = false;
+let nextSubdiv = 0, subdivCount = 0;
+const CHORDS = [
+  [38,45,53,60,64],
+  [34,41,50,57,60],
+  [41,48,55,60,64],
+  [36,43,50,55,62]
+];
+const SUBDIV = 0.375;
+function midiHz(n){ return 440 * Math.pow(2, (n - 69) / 12); }
+
+// centralised master gain: one place decides mute / pause / hidden state
+function syncMaster(tau){
+  if (!AC || !master) return;
+  const target = (!soundOn || document.hidden) ? 0.0001 : (S.paused ? 0.15 : 0.9);
+  const t = AC.currentTime;
+  master.gain.cancelScheduledValues(t);
+  master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), t);
+  master.gain.linearRampToValueAtTime(target, t + tau);
+}
+function initAudio(){
+  if (AC) return true;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return false;
+    AC = new Ctx();
+    master = AC.createGain(); master.gain.value = 0.0;
+    const compNode = AC.createDynamicsCompressor();
+    compNode.threshold.value = -24; compNode.ratio.value = 6;
+    const echo = AC.createDelay(1.2); echo.delayTime.value = 0.48;
+    const echoFb = AC.createGain(); echoFb.gain.value = 0.36;
+    const echoLp = AC.createBiquadFilter(); echoLp.type = 'lowpass'; echoLp.frequency.value = 1600;
+    echoIn = AC.createGain();
+    master.connect(compNode); compNode.connect(AC.destination);
+    echoIn.connect(echo);
+    echo.connect(echoLp); echoLp.connect(echoFb); echoFb.connect(echo);
+    echoLp.connect(master); // echoes respect mute through master
+    audioStarted = true;
+    nextSubdiv = AC.currentTime + 0.1;
+    return true;
+  } catch(e) { return false; }
+}
+function voice(freq, t0, attack, decay, peak){
+  const o1 = AC.createOscillator(); o1.type = 'sine'; o1.frequency.value = freq;
+  const o2 = AC.createOscillator(); o2.type = 'sine'; o2.frequency.value = freq * Math.pow(2, 4/1200);
+  const g = AC.createGain(); g.gain.value = 0;
+  o1.connect(g); o2.connect(g);
+  g.connect(master); g.connect(echoIn); // bass stays centred
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(peak, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  const end = t0 + attack + decay + 0.05;
+  o1.start(t0); o2.start(t0);
+  o1.stop(end); o2.stop(end);
+}
+function bell(freq, t0, peak, pan){
+  if (pan === undefined) pan = 0;
+  let out = master;
+  if (AC.createStereoPanner) {
+    const p = AC.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    p.connect(master); p.connect(echoIn); // one shared panner per bell
+    out = p;
+  } else if (!unityGain) {
+    unityGain = AC.createGain(); unityGain.connect(master); unityGain.connect(echoIn);
+    out = unityGain;
+  }
+  const partials = [[1, 1], [2, 0.35], [Math.pow(2, 19/12), 0.12]];
+  for (const [mult, amp] of partials) {
+    const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = freq * mult;
+    const g = AC.createGain(); g.gain.value = 0;
+    o.connect(g); g.connect(out);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(peak * amp, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.012 + 1.8 / mult);
+    o.start(t0); o.stop(t0 + 2.2);
+  }
+}
+function scheduleSubdiv(t){
+  const scene = S.scene;
+  const chordIdx = (Math.floor(subdivCount / 16) + scene) % 4;
+  const chord = CHORDS[chordIdx];
+  const inChord = subdivCount % 16;
+  if (inChord === 0) {
+    const rise = scene === 0 ? 1.2 : (scene === 3 ? 0.6 : 0.9);
+    for (let i = 0; i < chord.length; i++) {
+      voice(midiHz(chord[i]), t + i * 0.03, rise, 5.0 + 2.0 * ((i + scene) % 3), 0.035 - i * 0.004);
+    }
+    voice(midiHz(chord[0] - 12), t, 0.02, scene === 3 ? 0.3 : 0.5, scene === 3 ? 0.09 : 0.05);
+  }
+  if (scene === 3 && inChord % 4 === 2) {
+    voice(midiHz(chord[0] - 12), t, 0.01, 0.25, 0.06);
+  }
+  const noteSeed = (subdivCount * 2654435761) >>> 0;
+  if ((noteSeed % 100) < (scene === 3 ? 22 : 12)) {
+    const bp = ((noteSeed % 17) / 16 - 0.5) * 0.6; // modest deterministic pan
+    bell(midiHz(chord[1 + (noteSeed % 4)] + 12), t + (noteSeed % 7) * 0.02, 0.05, bp);
+  }
+  subdivCount++;
+}
+function audioTick(){
+  if (!audioStarted || !AC) return;
+  // skip a backlog of missed notes (hidden tab, pause) instead of replaying it
+  if (nextSubdiv < AC.currentTime - 0.5) nextSubdiv = AC.currentTime + 0.05;
+  while (nextSubdiv < AC.currentTime + 0.15) {
+    if (soundOn && !S.paused && !document.hidden) scheduleSubdiv(nextSubdiv);
+    nextSubdiv += SUBDIV;
+  }
+}
+function updateSoundUI(){
+  document.getElementById('sndOn').style.display = soundOn ? '' : 'none';
+  document.getElementById('sndOff').style.display = soundOn ? 'none' : '';
+  const b = document.getElementById('bSound');
+  b.setAttribute('aria-label', soundOn ? 'Mute sound' : 'Unmute sound');
+}
+function toggleSound(){
+  if (!soundOn) {
+    if (!initAudio()) return;
+    if (AC.state === 'suspended') AC.resume().catch(()=>{});
+    soundOn = true;
+    nextSubdiv = Math.max(nextSubdiv, AC.currentTime + 0.05);
+  } else {
+    soundOn = false;
+  }
+  syncMaster(soundOn ? 0.8 : 0.4);
+  updateSoundUI();
+  showBar();
+}
+const PENTA = [62, 65, 67, 70, 72, 74, 77, 79, 82, 84];
+function audioTap(x){
+  if (!soundOn || !AC) return;
+  const u = Math.min(1, Math.max(0, x / aspect + 0.5));
+  const idx = Math.min(PENTA.length - 1, Math.floor(u * PENTA.length));
+  const pan = (2 * u - 1) * 0.8; // left taps lower+left, right taps higher+right
+  bell(midiHz(PENTA[idx]), AC.currentTime + 0.01, 0.10, pan);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    cancelAnimationFrame(S.rafId); // clear the paused pending callback so resume cannot double-loop
+    S.rafId = 0;
+    syncMaster(0.25);
+  } else {
+    S.lastTs = 0;
+    S.lastResize = performance.now();
+    syncMaster(0.5);
+    if (S.running && !S.rafId) { S.rafId = requestAnimationFrame(frame); }
+  }
+});
+
+/* ---------------- boot ---------------- */
+const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+resize();
+updateSceneLabel();
+updateSoundUI();
+document.getElementById('bSpeed').textContent = SPEEDS[S.speedIdx] + '×';
+document.getElementById('bSpeed').setAttribute('aria-label', 'Speed ' + SPEEDS[S.speedIdx] + '×');
+showBar();
+setTimeout(() => { if (!S.paused) hint.classList.remove('show'); }, 6000);
+
+if (reduced) {
+  // start on a complete paused frame; the loop keeps rendering so the canvas persists
+  S.paused = true;
+  playIcon.setAttribute('d', 'M4 2l9 6-9 6z');
+  document.getElementById('bPlay').setAttribute('aria-label', 'Play');
+}
+S.rafId = requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
