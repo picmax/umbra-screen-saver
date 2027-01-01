@@ -541,14 +541,9 @@ void main(){
     vec3 sea = mix(vec3(0.014,0.26,0.24),vec3(0.05,0.96,0.69),crest);
     sea = mix(sea,vec3(0.54,1.0,0.91),crest*crest*(0.20+0.53*side*roll));
     float body = (0.125+0.94*crest)*lum*(0.72+0.46*roll);
-    vec3 radiance = sea*body + vec3(0.49,1.0,0.86)*silver;
-    col = radiance;
+    // Keep the reflection on the glyphs so every ocean cell retains its normal shape.
+    col = sea*body + vec3(0.49,1.0,0.86)*silver;
     bright = fade;
-    if (facet>0.96) {
-      type = 3.0;
-      gsize = vec2(0.060*lens,0.0055*lens);
-      bright *= 0.18+1.4*roll*roll;
-    }
 
     visible = bright > 0.012;
     vBias = uMipBias;

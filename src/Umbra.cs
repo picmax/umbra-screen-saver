@@ -14,7 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Umbra")]
 [assembly:AssemblyProduct("Umbra Screen Saver")]
 [assembly:AssemblyDescription("Umbra")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.0.1.0")]
 
 static class Program {
     internal static string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"UmbraScreenSaver");

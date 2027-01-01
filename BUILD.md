@@ -15,7 +15,7 @@ git clone https://github.com/picmax/umbra-screen-saver.git
 cd umbra-screen-saver
 ```
 
-For the exact v1.0.0 sources in a clone, use `git switch --detach v1.0.0`. From the directory containing `build.py`, run
+For the exact v1.0.1 sources in a clone, use `git switch --detach v1.0.1`. From the directory containing `build.py`, run
 
 ```powershell
 python build.py --test

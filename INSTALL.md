@@ -53,6 +53,8 @@ The same command with `/s` starts the saver immediately. Windows supplies the pa
 
 ## Update or remove
 
+**Upgrading from 1.0.0 to 1.0.1** — Close the saver, its settings and the Windows preview. Extract the new ZIP and replace `Umbra.scr` in your current Umbra folder. The three DLLs are unchanged. Keeping the same path preserves the Windows selection. Your saved preferences stay in place.
+
 Select another screen saver or **None** in Windows and click **Apply**. Close all preview and settings windows. You can now remove the old folder. To update, extract the new release and follow the installation steps.
 
 Umbra stores per-user preferences in `%LOCALAPPDATA%\UmbraScreenSaver\settings.txt` and WebView2 profile data under `%LOCALAPPDATA%\UmbraScreenSaver\Runtime`. Keep these to preserve settings across upgrades. For a complete removal, delete the UmbraScreenSaver data folder after closing Umbra.

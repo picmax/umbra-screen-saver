@@ -4,9 +4,9 @@ An eclipse ringed by orbiting code, a downpour of green characters, a sea of glo
 
 **[Download for Windows x64](https://github.com/picmax/umbra-screen-saver/releases/latest/download/Umbra-Screen-Saver-Windows-x64.zip)** · [Install](INSTALL.md) · [Build from source](BUILD.md) · [Releases](https://github.com/picmax/umbra-screen-saver/releases)
 
-[![Animated preview of Eclipse, Downpour, Tidal Field and Slipstream](docs/preview.webp)](https://github.com/picmax/umbra-screen-saver/releases/download/v1.0.0/Umbra-R4-Preview.mp4)
+[![Animated preview of Eclipse, Downpour, Tidal Field and Slipstream](docs/preview.webp)](https://github.com/picmax/umbra-screen-saver/releases/download/v1.0.1/Umbra-R4-Preview.mp4)
 
-[Download the 24-second preview with sound](https://github.com/picmax/umbra-screen-saver/releases/download/v1.0.0/Umbra-R4-Preview.mp4) · 1280 × 720 · 30 fps · 32.3 MB
+[Download the 24-second preview with sound](https://github.com/picmax/umbra-screen-saver/releases/download/v1.0.1/Umbra-R4-Preview.mp4) · 1280 × 720 · 30 fps
 
 ## Get started
 
